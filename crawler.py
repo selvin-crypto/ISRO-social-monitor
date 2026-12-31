@@ -53,6 +53,12 @@ SOCIAL_SITE_QUERIES = [
     ("LinkedIn", 'site:linkedin.com/posts ("ISRO" OR "IN-SPACe" OR "NSIL" OR "Skyroot" OR "Agnikul" OR "Pixxel" OR "Dhruva Space")'),
 ]
 
+GOOGLE_NEWS_QUERIES = [
+    '("ISRO" OR "Department of Space" OR "IN-SPACe" OR "NSIL") when:1d',
+    '("Gaganyaan" OR "Chandrayaan" OR "Sriharikota" OR "SpaDeX" OR "Bharatiya Antariksh") when:1d',
+    '("Skyroot" OR "Agnikul" OR "Pixxel" OR "Dhruva Space" OR "Digantara") space when:2d',
+]
+
 
 def canonicalize_url(url: str) -> str:
     if not url:
@@ -128,7 +134,7 @@ def fetch_youtube_transcript(video_id: str) -> str:
 
 def collect_youtube_candidates() -> list:
     candidates = []
-    cutoff = datetime.now(IST) - timedelta(hours=24)
+    cutoff = datetime.now(IST) - timedelta(hours=36)
 
     for ch_id, ch_name in YOUTUBE_CHANNEL_IDS:
         rss_url = f"https://www.youtube.com/feeds/videos.xml?channel_id={ch_id}"
@@ -159,7 +165,7 @@ def collect_youtube_candidates() -> list:
 
     yt_key = os.getenv("YOUTUBE_API_KEY", "").strip()
     if yt_key:
-        published_after = (datetime.now(timezone.utc) - timedelta(hours=12)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        published_after = (datetime.now(timezone.utc) - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
         api_url = (
             "https://www.googleapis.com/youtube/v3/search"
             f"?part=snippet&type=video&order=date&maxResults=12&relevanceLanguage=en"
@@ -191,15 +197,18 @@ def collect_youtube_candidates() -> list:
                         "url": f"https://www.youtube.com/watch?v={vid}",
                         "published_ist": pub_ist,
                     })
+            else:
+                print(f"[YT API Status {resp.status_code}] {resp.text[:200]}")
         except Exception as exc:
             print(f"[YT API Warn] {exc}")
 
+    print(f"[Source] YouTube returned {len(candidates)} hits.")
     return candidates
 
 
 def collect_bing_social_dorks() -> list:
     candidates = []
-    cutoff = datetime.now(IST) - timedelta(hours=24)
+    cutoff = datetime.now(IST) - timedelta(hours=36)
 
     for platform, query in SOCIAL_SITE_QUERIES:
         rss_url = f"https://www.bing.com/search?q={quote_plus(query)}&format=rss"
@@ -240,19 +249,23 @@ def collect_bing_social_dorks() -> list:
         except Exception as exc:
             print(f"[Bing RSS Warn] {platform}: {exc}")
 
+    print(f"[Source] Bing Social RSS returned {len(candidates)} hits.")
     return candidates
 
 
 def collect_reddit_candidates() -> list:
     candidates = []
-    cutoff = datetime.now(IST) - timedelta(hours=24)
+    cutoff = datetime.now(IST) - timedelta(hours=36)
+    reddit_headers = {
+        "User-Agent": "linux:isro.social.monitor:v11.0 (by /u/isro_monitor_bot)"
+    }
     feeds = [
         "https://www.reddit.com/r/ISRO/new/.rss",
         "https://www.reddit.com/search.rss?q=ISRO+OR+IN-SPACe+OR+Gaganyaan+OR+Skyroot&sort=new&t=day",
     ]
     for url in feeds:
         try:
-            resp = requests.get(url, headers=HEADERS, timeout=12)
+            resp = requests.get(url, headers=reddit_headers, timeout=12)
             feed = feedparser.parse(resp.content)
             for e in feed.entries[:10]:
                 title = getattr(e, "title", "").strip()
@@ -275,7 +288,65 @@ def collect_reddit_candidates() -> list:
                 })
         except Exception as exc:
             print(f"[Reddit RSS Warn] {exc}")
+
+    print(f"[Source] Reddit RSS returned {len(candidates)} hits.")
     return candidates
+
+
+def collect_google_news_candidates() -> list:
+    candidates = []
+    cutoff = datetime.now(IST) - timedelta(hours=36)
+
+    for q in GOOGLE_NEWS_QUERIES:
+        rss_url = f"https://news.google.com/rss/search?q={quote_plus(q)}&hl=en-IN&gl=IN&ceid=IN:en"
+        try:
+            resp = requests.get(rss_url, headers=HEADERS, timeout=12)
+            feed = feedparser.parse(resp.content)
+            for e in feed.entries[:10]:
+                raw_title = getattr(e, "title", "").strip()
+                summary = BeautifulSoup(getattr(e, "summary", ""), "html.parser").get_text(" ", strip=True)
+                if not INDIA_SPACE_ANCHORS.search(f"{raw_title} {summary}"):
+                    continue
+                pub_ist = parse_entry_time(e)
+                if pub_ist < cutoff:
+                    continue
+
+                source_obj = getattr(e, "source", None)
+                publisher = getattr(source_obj, "title", "") if source_obj else ""
+                if not publisher and " - " in raw_title:
+                    parts = raw_title.rsplit(" - ", 1)
+                    raw_title, publisher = parts[0].strip(), parts[1].strip()
+
+                link = getattr(e, "link", "").strip()
+                candidates.append({
+                    "platform": "Web / News",
+                    "username": (publisher or "News Desk")[:45],
+                    "title": raw_title,
+                    "text": summary[:700],
+                    "transcript": "",
+                    "url": link,
+                    "published_ist": pub_ist,
+                })
+        except Exception as exc:
+            print(f"[GNews RSS Warn] {exc}")
+
+    print(f"[Source] Google News RSS returned {len(candidates)} hits.")
+    return candidates
+
+
+def parse_gemini_json_list(raw_text: str) -> list:
+    cleaned = (raw_text or "").strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+    parsed = json.loads(cleaned)
+    if isinstance(parsed, list):
+        return parsed
+    if isinstance(parsed, dict):
+        for val in parsed.values():
+            if isinstance(val, list):
+                return val
+    return []
 
 
 def verify_and_classify_with_gemini(batch: list) -> list:
@@ -340,7 +411,7 @@ CANDIDATES:
 {json.dumps(payload_items, ensure_ascii=False)}
 """
 
-    for model_name in ("gemini-2.5-flash", "gemini-2.0-flash"):
+    for model_name in ("gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-2.5-flash-lite"):
         try:
             resp = client.models.generate_content(
                 model=model_name,
@@ -350,7 +421,10 @@ CANDIDATES:
                     response_mime_type="application/json",
                 ),
             )
-            return json.loads(resp.text)
+            parsed = parse_gemini_json_list(resp.text or "[]")
+            kept = sum(1 for v in parsed if isinstance(v, dict) and v.get("keep"))
+            print(f"[Gemini {model_name} OK] Evaluated {len(batch)} -> Approved {kept}.")
+            return parsed
         except Exception as exc:
             print(f"[Gemini {model_name} Warn] {exc}")
             time.sleep(2)
@@ -362,8 +436,8 @@ def main():
     sa_info = json.loads(os.environ["GCP_SA_KEY"])
 
     scopes = [
-        "https://www.googleapis.com/auth/spreadsheets",
-        "https://www.googleapis.com/auth/drive",
+        "[https://www.googleapis.com/auth/spreadsheets](https://www.googleapis.com/auth/spreadsheets)",
+        "[https://www.googleapis.com/auth/drive](https://www.googleapis.com/auth/drive)",
     ]
     creds = Credentials.from_service_account_info(sa_info, scopes=scopes)
     gc = gspread.authorize(creds)
@@ -388,6 +462,7 @@ def main():
     raw_candidates.extend(collect_youtube_candidates())
     raw_candidates.extend(collect_reddit_candidates())
     raw_candidates.extend(collect_bing_social_dorks())
+    raw_candidates.extend(collect_google_news_candidates())
 
     filtered = []
     for c in raw_candidates:
@@ -412,7 +487,7 @@ def main():
     for i in range(0, min(len(filtered), 24), 8):
         chunk = filtered[i : i + 8]
         verdicts = verify_and_classify_with_gemini(chunk)
-        verdict_map = {v.get("idx"): v for v in verdicts if isinstance(v, dict)}
+        verdict_map = {int(v.get("idx")): v for v in verdicts if isinstance(v, dict) and v.get("idx") is not None}
 
         for idx, item in enumerate(chunk):
             v = verdict_map.get(idx)
