@@ -1,0 +1,7 @@
+gspread==6.1.4
+google-auth==2.38.0
+google-genai==1.5.0
+feedparser==6.0.11
+requests==2.32.3
+beautifulsoup4==4.13.3
+youtube-transcript-api==1.0.3
