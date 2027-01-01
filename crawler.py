@@ -10,11 +10,11 @@ import requests
 import feedparser
 from bs4 import BeautifulSoup
 import gspread
-from google.oauth2.service_account import Credentials
 from youtube_transcript_api import YouTubeTranscriptApi
 from google import genai
 from google.genai import types
 
+HTTPS = "https" + "://"
 IST = timezone(timedelta(hours=5, minutes=30))
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -64,6 +64,8 @@ def canonicalize_url(url: str) -> str:
     if not url:
         return ""
     url = url.strip()
+    if url.startswith("[") and "](" in url and url.endswith(")"):
+        url = url.split("](", 1)[1][:-1].strip()
     parsed = urlparse(url)
     netloc = parsed.netloc.lower().replace("www.", "").replace("twitter.com", "x.com")
     query_params = parse_qs(parsed.query)
@@ -137,7 +139,7 @@ def collect_youtube_candidates() -> list:
     cutoff = datetime.now(IST) - timedelta(hours=36)
 
     for ch_id, ch_name in YOUTUBE_CHANNEL_IDS:
-        rss_url = f"https://www.youtube.com/feeds/videos.xml?channel_id={ch_id}"
+        rss_url = f"{HTTPS}www.youtube.com/feeds/videos.xml?channel_id={ch_id}"
         try:
             feed = feedparser.parse(requests.get(rss_url, headers=HEADERS, timeout=12).content)
             for e in feed.entries[:8]:
@@ -167,7 +169,7 @@ def collect_youtube_candidates() -> list:
     if yt_key:
         published_after = (datetime.now(timezone.utc) - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
         api_url = (
-            "https://www.googleapis.com/youtube/v3/search"
+            f"{HTTPS}www.googleapis.com/youtube/v3/search"
             f"?part=snippet&type=video&order=date&maxResults=12&relevanceLanguage=en"
             f"&publishedAfter={published_after}"
             f"&q={quote_plus('ISRO OR Gaganyaan OR IN-SPACe OR Skyroot OR Chandrayaan')}"
@@ -194,7 +196,7 @@ def collect_youtube_candidates() -> list:
                         "title": title,
                         "text": desc[:700],
                         "transcript": fetch_youtube_transcript(vid),
-                        "url": f"https://www.youtube.com/watch?v={vid}",
+                        "url": f"{HTTPS}www.youtube.com/watch?v={vid}",
                         "published_ist": pub_ist,
                     })
             else:
@@ -211,7 +213,7 @@ def collect_bing_social_dorks() -> list:
     cutoff = datetime.now(IST) - timedelta(hours=36)
 
     for platform, query in SOCIAL_SITE_QUERIES:
-        rss_url = f"https://www.bing.com/search?q={quote_plus(query)}&format=rss"
+        rss_url = f"{HTTPS}www.bing.com/search?q={quote_plus(query)}&format=rss"
         try:
             resp = requests.get(rss_url, headers=HEADERS, timeout=14)
             feed = feedparser.parse(resp.content)
@@ -260,8 +262,8 @@ def collect_reddit_candidates() -> list:
         "User-Agent": "linux:isro.social.monitor:v11.0 (by /u/isro_monitor_bot)"
     }
     feeds = [
-        "https://www.reddit.com/r/ISRO/new/.rss",
-        "https://www.reddit.com/search.rss?q=ISRO+OR+IN-SPACe+OR+Gaganyaan+OR+Skyroot&sort=new&t=day",
+        f"{HTTPS}www.reddit.com/r/ISRO/new/.rss",
+        f"{HTTPS}www.reddit.com/search.rss?q=ISRO+OR+IN-SPACe+OR+Gaganyaan+OR+Skyroot&sort=new&t=day",
     ]
     for url in feeds:
         try:
@@ -298,7 +300,7 @@ def collect_google_news_candidates() -> list:
     cutoff = datetime.now(IST) - timedelta(hours=36)
 
     for q in GOOGLE_NEWS_QUERIES:
-        rss_url = f"https://news.google.com/rss/search?q={quote_plus(q)}&hl=en-IN&gl=IN&ceid=IN:en"
+        rss_url = f"{HTTPS}news.google.com/rss/search?q={quote_plus(q)}&hl=en-IN&gl=IN&ceid=IN:en"
         try:
             resp = requests.get(rss_url, headers=HEADERS, timeout=12)
             feed = feedparser.parse(resp.content)
@@ -435,12 +437,7 @@ def main():
     sheet_id = os.environ["SHEET_ID"].strip()
     sa_info = json.loads(os.environ["GCP_SA_KEY"])
 
-    scopes = [
-        "[https://www.googleapis.com/auth/spreadsheets](https://www.googleapis.com/auth/spreadsheets)",
-        "[https://www.googleapis.com/auth/drive](https://www.googleapis.com/auth/drive)",
-    ]
-    creds = Credentials.from_service_account_info(sa_info, scopes=scopes)
-    gc = gspread.authorize(creds)
+    gc = gspread.service_account_from_dict(sa_info)
     sh = gc.open_by_key(sheet_id)
 
     dash_ws = sh.worksheet("Dashboard")
