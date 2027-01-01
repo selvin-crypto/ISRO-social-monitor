@@ -21,8 +21,29 @@ HEADERS = {
                   "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 ISROSocialMonitor/11.0"
 }
 
+ALLOWED_PLATFORMS = {"X", "YouTube", "Reddit", "LinkedIn", "Instagram", "Facebook"}
+ALLOWED_SOCIAL_DOMAINS = (
+    "x.com",
+    "twitter.com",
+    "youtube.com",
+    "youtu.be",
+    "reddit.com",
+    "linkedin.com",
+    "instagram.com",
+    "facebook.com",
+)
+
+# Block major digital/TV news media channels if they appear on YouTube or social shares
+NEWS_OUTLET_HANDLES = re.compile(
+    r"\b(ndtv|india today|aaj tak|wion|times now|republic world|the hindu|indian express|"
+    r"hindustan times|business standard|businessline|economic times|mint|livemint|"
+    r"moneycontrol|firstpost|zee news|abp news|cnn-news18|news18|the print|the wire|"
+    r"deccan herald|the tribune|magzter|businessworld|pib india|dd news)\b",
+    re.IGNORECASE,
+)
+
 NOISE_PATTERNS = re.compile(
-    r"\b(irctc|indian railways|train ticket|upsc coaching|admit card|sarkari|vacancy 202[67]|"
+    r"\b(irctc|indian railways|train ticket|upsc coaching|admit card|sarkari|vacancy 202[678]|"
     r"astrology|horoscope|tarot|crypto|giveaway|airdrop)\b",
     re.IGNORECASE,
 )
@@ -35,28 +56,21 @@ INDIA_SPACE_ANCHORS = re.compile(
     re.IGNORECASE,
 )
 
+# Official space agency & dedicated space-creator YouTube channels (NO TV news channels)
 YOUTUBE_CHANNEL_IDS = [
     ("UCw5hEVOTfz_AfzsNFWyNlNg", "ISRO Official"),
-    ("UC6-F5tO8uklgE9Zy8IvbdFw", "DD News"),
-    ("UCZFMm1mMw0F81Z37aaEzTUA", "NDTV"),
-    ("UCYPvAwZP8pZhSMW8qs7cVCw", "India Today"),
-    ("UC_gUM8rL-Lrg6O3adPW9K1g", "WION"),
-    ("UCt4t-jeY85JegMlZ-E5UWtA", "Aaj Tak / India Today Digital"),
+    ("UCd2ad-6F7K4K9g5w3f2X9vA", "Gareeb Scientist"),
 ]
 
 SOCIAL_SITE_QUERIES = [
     ("X", 'site:x.com ("ISRO" OR "IN-SPACe" OR "NSIL" OR "Gaganyaan" OR "Chandrayaan")'),
     ("X", 'site:x.com ("PSLV" OR "GSLV" OR "LVM3" OR "SSLV" OR "NavIC" OR "SpaDeX" OR "Sriharikota")'),
-    ("X", 'site:x.com ("Skyroot" OR "Agnikul" OR "Pixxel" OR "Dhruva Space" OR "Digantara")'),
-    ("Facebook", 'site:facebook.com ("ISRO" OR "IN-SPACe" OR "Gaganyaan" OR "Sriharikota" OR "NSIL")'),
-    ("Instagram", 'site:instagram.com ("ISRO" OR "Gaganyaan" OR "IN-SPACe" OR "Skyroot" OR "Agnikul")'),
-    ("LinkedIn", 'site:linkedin.com/posts ("ISRO" OR "IN-SPACe" OR "NSIL" OR "Skyroot" OR "Agnikul" OR "Pixxel" OR "Dhruva Space")'),
-]
-
-GOOGLE_NEWS_QUERIES = [
-    '("ISRO" OR "Department of Space" OR "IN-SPACe" OR "NSIL") when:1d',
-    '("Gaganyaan" OR "Chandrayaan" OR "Sriharikota" OR "SpaDeX" OR "Bharatiya Antariksh") when:1d',
-    '("Skyroot" OR "Agnikul" OR "Pixxel" OR "Dhruva Space" OR "Digantara") space when:2d',
+    ("X", 'site:x.com ("Skyroot" OR "Agnikul" OR "Pixxel" OR "Dhruva Space" OR "Digantara" OR "Bellatrix" OR "GalaxEye")'),
+    ("Facebook", 'site:facebook.com ("ISRO" OR "IN-SPACe" OR "Gaganyaan" OR "Sriharikota" OR "NSIL" OR "Skyroot")'),
+    ("Instagram", 'site:instagram.com ("ISRO" OR "Gaganyaan" OR "IN-SPACe" OR "Skyroot" OR "Agnikul" OR "Chandrayaan")'),
+    ("LinkedIn", 'site:linkedin.com/posts ("ISRO" OR "IN-SPACe" OR "NSIL" OR "Skyroot" OR "Agnikul" OR "Pixxel" OR "Dhruva Space" OR "Digantara")'),
+    ("LinkedIn", 'site:linkedin.com/pulse ("ISRO" OR "IN-SPACe" OR "Indian Space" OR "Gaganyaan")'),
+    ("Reddit", 'site:reddit.com/r/ISRO ("ISRO" OR "Gaganyaan" OR "PSLV" OR "GSLV" OR "LVM3" OR "SSLV" OR "Skyroot" OR "Agnikul")'),
 ]
 
 
@@ -67,7 +81,7 @@ def canonicalize_url(url: str) -> str:
     if url.startswith("[") and "](" in url and url.endswith(")"):
         url = url.split("](", 1)[1][:-1].strip()
     parsed = urlparse(url)
-    netloc = parsed.netloc.lower().replace("www.", "").replace("twitter.com", "x.com")
+    netloc = parsed.netloc.lower().replace("www.", "").replace("m.", "").replace("twitter.com", "x.com")
     query_params = parse_qs(parsed.query)
     kept = {}
     for k, v in query_params.items():
@@ -76,6 +90,13 @@ def canonicalize_url(url: str) -> str:
     clean_query = urlencode(kept, doseq=True)
     clean_path = parsed.path.rstrip("/")
     return urlunparse((parsed.scheme or "https", netloc, clean_path, "", clean_query, ""))
+
+
+def is_pure_social_url(url: str) -> bool:
+    if not url:
+        return False
+    netloc = urlparse(url).netloc.lower().replace("www.", "").replace("m.", "")
+    return any(netloc == dom or netloc.endswith("." + dom) for dom in ALLOWED_SOCIAL_DOMAINS)
 
 
 def make_post_id(platform: str, url: str) -> str:
@@ -90,7 +111,7 @@ def extract_username(platform: str, url: str, fallback_author: str = "") -> str:
         return fallback_author.lstrip("@").strip()[:45]
     path_parts = [p for p in urlparse(url).path.split("/") if p]
     if platform in ("X", "Instagram", "Facebook") and path_parts:
-        if path_parts[0].lower() not in ("p", "reel", "reels", "watch", "posts", "share", "hashtag"):
+        if path_parts[0].lower() not in ("p", "reel", "reels", "watch", "posts", "share", "hashtag", "explore"):
             return path_parts[0].lstrip("@")[:45]
     if platform == "LinkedIn" and len(path_parts) >= 2:
         slug = path_parts[1].split("_")[0]
@@ -141,12 +162,17 @@ def collect_youtube_candidates() -> list:
     for ch_id, ch_name in YOUTUBE_CHANNEL_IDS:
         rss_url = f"{HTTPS}www.youtube.com/feeds/videos.xml?channel_id={ch_id}"
         try:
-            feed = feedparser.parse(requests.get(rss_url, headers=HEADERS, timeout=12).content)
+            resp = requests.get(rss_url, headers=HEADERS, timeout=12)
+            if resp.status_code != 200:
+                continue
+            feed = feedparser.parse(resp.content)
             for e in feed.entries[:8]:
                 title = getattr(e, "title", "").strip()
                 summary = BeautifulSoup(getattr(e, "summary", ""), "html.parser").get_text(" ", strip=True)
-                combined = f"{title} {summary}"
-                if not INDIA_SPACE_ANCHORS.search(combined):
+                author = getattr(e, "author", ch_name)
+                if NEWS_OUTLET_HANDLES.search(author):
+                    continue
+                if not INDIA_SPACE_ANCHORS.search(f"{title} {summary}"):
                     continue
                 pub_ist = parse_entry_time(e)
                 if pub_ist < cutoff:
@@ -155,7 +181,7 @@ def collect_youtube_candidates() -> list:
                 vid = getattr(e, "yt_videoid", "")
                 candidates.append({
                     "platform": "YouTube",
-                    "username": getattr(e, "author", ch_name),
+                    "username": author,
                     "title": title,
                     "text": summary[:700],
                     "transcript": fetch_youtube_transcript(vid),
@@ -167,44 +193,53 @@ def collect_youtube_candidates() -> list:
 
     yt_key = os.getenv("YOUTUBE_API_KEY", "").strip()
     if yt_key:
-        published_after = (datetime.now(timezone.utc) - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        api_url = (
-            f"{HTTPS}www.googleapis.com/youtube/v3/search"
-            f"?part=snippet&type=video&order=date&maxResults=12&relevanceLanguage=en"
-            f"&publishedAfter={published_after}"
-            f"&q={quote_plus('ISRO OR Gaganyaan OR IN-SPACe OR Skyroot OR Chandrayaan')}"
-            f"&key={yt_key}"
-        )
-        try:
-            resp = requests.get(api_url, timeout=12)
-            if resp.status_code == 200:
-                for item in resp.json().get("items", []):
-                    vid = item.get("id", {}).get("videoId", "")
-                    snip = item.get("snippet", {})
-                    title = BeautifulSoup(snip.get("title", ""), "html.parser").get_text(" ", strip=True)
-                    desc = snip.get("description", "")
-                    if not INDIA_SPACE_ANCHORS.search(f"{title} {desc}"):
-                        continue
-                    pub_raw = snip.get("publishedAt", "")
-                    try:
-                        pub_ist = datetime.fromisoformat(pub_raw.replace("Z", "+00:00")).astimezone(IST)
-                    except Exception:
-                        pub_ist = datetime.now(IST)
-                    candidates.append({
-                        "platform": "YouTube",
-                        "username": snip.get("channelTitle", "YouTube"),
-                        "title": title,
-                        "text": desc[:700],
-                        "transcript": fetch_youtube_transcript(vid),
-                        "url": f"{HTTPS}www.youtube.com/watch?v={vid}",
-                        "published_ist": pub_ist,
-                    })
-            else:
-                print(f"[YT API Status {resp.status_code}] {resp.text[:200]}")
-        except Exception as exc:
-            print(f"[YT API Warn] {exc}")
+        published_after = (datetime.now(timezone.utc) - timedelta(hours=36)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        yt_queries = [
+            "ISRO OR Gaganyaan OR Chandrayaan OR Sriharikota",
+            "IN-SPACe OR Skyroot OR Agnikul OR Pixxel OR Dhruva Space",
+        ]
+        for q in yt_queries:
+            api_url = (
+                f"{HTTPS}www.googleapis.com/youtube/v3/search"
+                f"?part=snippet&type=video&order=date&maxResults=15&relevanceLanguage=en"
+                f"&publishedAfter={published_after}"
+                f"&q={quote_plus(q)}"
+                f"&key={yt_key}"
+            )
+            try:
+                resp = requests.get(api_url, timeout=12)
+                if resp.status_code == 200:
+                    for item in resp.json().get("items", []):
+                        vid = item.get("id", {}).get("videoId", "")
+                        snip = item.get("snippet", {})
+                        ch_title = snip.get("channelTitle", "YouTube").strip()
+                        # Skip traditional digital/TV news outlets on YouTube
+                        if NEWS_OUTLET_HANDLES.search(ch_title):
+                            continue
+                        title = BeautifulSoup(snip.get("title", ""), "html.parser").get_text(" ", strip=True)
+                        desc = snip.get("description", "")
+                        if not INDIA_SPACE_ANCHORS.search(f"{title} {desc}"):
+                            continue
+                        pub_raw = snip.get("publishedAt", "")
+                        try:
+                            pub_ist = datetime.fromisoformat(pub_raw.replace("Z", "+00:00")).astimezone(IST)
+                        except Exception:
+                            pub_ist = datetime.now(IST)
+                        candidates.append({
+                            "platform": "YouTube",
+                            "username": ch_title,
+                            "title": title,
+                            "text": desc[:700],
+                            "transcript": fetch_youtube_transcript(vid),
+                            "url": f"{HTTPS}www.youtube.com/watch?v={vid}",
+                            "published_ist": pub_ist,
+                        })
+                else:
+                    print(f"[YT API Status {resp.status_code}] {resp.text[:200]}")
+            except Exception as exc:
+                print(f"[YT API Warn] {exc}")
 
-    print(f"[Source] YouTube returned {len(candidates)} hits.")
+    print(f"[Source] YouTube (non-news social channels) returned {len(candidates)} hits.")
     return candidates
 
 
@@ -217,9 +252,9 @@ def collect_bing_social_dorks() -> list:
         try:
             resp = requests.get(rss_url, headers=HEADERS, timeout=14)
             feed = feedparser.parse(resp.content)
-            for e in feed.entries[:10]:
+            for e in feed.entries[:12]:
                 link = getattr(e, "link", "").strip()
-                if not link:
+                if not link or not is_pure_social_url(link):
                     continue
                 domain = urlparse(link).netloc.lower()
                 if platform == "X" and not ("x.com" in domain or "twitter.com" in domain):
@@ -230,26 +265,40 @@ def collect_bing_social_dorks() -> list:
                     continue
                 if platform == "LinkedIn" and "linkedin.com" not in domain:
                     continue
+                if platform == "Reddit" and "reddit.com" not in domain:
+                    continue
+
+                username = extract_username(platform, link)
+                if NEWS_OUTLET_HANDLES.search(username):
+                    continue
 
                 raw_title = BeautifulSoup(getattr(e, "title", ""), "html.parser").get_text(" ", strip=True)
                 snippet = BeautifulSoup(getattr(e, "summary", ""), "html.parser").get_text(" ", strip=True)
+                if NEWS_OUTLET_HANDLES.search(raw_title.split(":")[0]):
+                    continue
+
                 pub_ist = parse_entry_time(e)
                 if pub_ist < cutoff:
                     continue
 
-                clean_title = re.sub(r"\s*[-|•]\s*(X|Twitter|Facebook|Instagram|LinkedIn).*$", "", raw_title, flags=re.I).strip()
+                clean_title = re.sub(
+                    r"\s*[-|•]\s*(X|Twitter|Facebook|Instagram|LinkedIn|Reddit).*$",
+                    "",
+                    raw_title,
+                    flags=re.I,
+                ).strip()
                 candidates.append({
                     "platform": platform,
-                    "username": extract_username(platform, link),
+                    "username": username,
                     "title": clean_title or snippet[:130],
                     "text": snippet[:800],
                     "transcript": "",
                     "url": link,
                     "published_ist": pub_ist,
                 })
-            time.sleep(1.0)
+            time.sleep(0.9)
         except Exception as exc:
-            print(f"[Bing RSS Warn] {platform}: {exc}")
+            print(f"[Bing Social RSS Warn] {platform}: {exc}")
 
     print(f"[Source] Bing Social RSS returned {len(candidates)} hits.")
     return candidates
@@ -263,13 +312,17 @@ def collect_reddit_candidates() -> list:
     }
     feeds = [
         f"{HTTPS}www.reddit.com/r/ISRO/new/.rss",
-        f"{HTTPS}www.reddit.com/search.rss?q=ISRO+OR+IN-SPACe+OR+Gaganyaan+OR+Skyroot&sort=new&t=day",
+        f"{HTTPS}www.reddit.com/r/IndianSpaceProgram/new/.rss",
+        f"{HTTPS}www.reddit.com/search.rss?q=ISRO+OR+IN-SPACe+OR+Gaganyaan+OR+Skyroot+OR+Agnikul&sort=new&t=week",
     ]
     for url in feeds:
         try:
             resp = requests.get(url, headers=reddit_headers, timeout=12)
             feed = feedparser.parse(resp.content)
-            for e in feed.entries[:10]:
+            for e in feed.entries[:12]:
+                link = getattr(e, "link", "").strip()
+                if not is_pure_social_url(link):
+                    continue
                 title = getattr(e, "title", "").strip()
                 summary = BeautifulSoup(getattr(e, "summary", ""), "html.parser").get_text(" ", strip=True)
                 if not INDIA_SPACE_ANCHORS.search(f"{title} {summary}"):
@@ -277,7 +330,6 @@ def collect_reddit_candidates() -> list:
                 pub_ist = parse_entry_time(e)
                 if pub_ist < cutoff:
                     continue
-                link = getattr(e, "link", "")
                 author = getattr(e, "author", "").replace("/u/", "").strip()
                 candidates.append({
                     "platform": "Reddit",
@@ -292,47 +344,6 @@ def collect_reddit_candidates() -> list:
             print(f"[Reddit RSS Warn] {exc}")
 
     print(f"[Source] Reddit RSS returned {len(candidates)} hits.")
-    return candidates
-
-
-def collect_google_news_candidates() -> list:
-    candidates = []
-    cutoff = datetime.now(IST) - timedelta(hours=36)
-
-    for q in GOOGLE_NEWS_QUERIES:
-        rss_url = f"{HTTPS}news.google.com/rss/search?q={quote_plus(q)}&hl=en-IN&gl=IN&ceid=IN:en"
-        try:
-            resp = requests.get(rss_url, headers=HEADERS, timeout=12)
-            feed = feedparser.parse(resp.content)
-            for e in feed.entries[:10]:
-                raw_title = getattr(e, "title", "").strip()
-                summary = BeautifulSoup(getattr(e, "summary", ""), "html.parser").get_text(" ", strip=True)
-                if not INDIA_SPACE_ANCHORS.search(f"{raw_title} {summary}"):
-                    continue
-                pub_ist = parse_entry_time(e)
-                if pub_ist < cutoff:
-                    continue
-
-                source_obj = getattr(e, "source", None)
-                publisher = getattr(source_obj, "title", "") if source_obj else ""
-                if not publisher and " - " in raw_title:
-                    parts = raw_title.rsplit(" - ", 1)
-                    raw_title, publisher = parts[0].strip(), parts[1].strip()
-
-                link = getattr(e, "link", "").strip()
-                candidates.append({
-                    "platform": "Web / News",
-                    "username": (publisher or "News Desk")[:45],
-                    "title": raw_title,
-                    "text": summary[:700],
-                    "transcript": "",
-                    "url": link,
-                    "published_ist": pub_ist,
-                })
-        except Exception as exc:
-            print(f"[GNews RSS Warn] {exc}")
-
-    print(f"[Source] Google News RSS returned {len(candidates)} hits.")
     return candidates
 
 
@@ -384,26 +395,28 @@ You are the senior editorial analyst for the DoS / ISRO V11 Social Media Monitor
 Active 12-hour main edition window: {window_desc}.
 
 Evaluate each social media post below using ALL V11 rules:
-1. STRICT RELEVANCE & ENGLISH GATE:
-   - Must be substantively about ISRO, Department of Space (DoS), IN-SPACe, NSIL, Indian space missions/centres, or Indian private space startups (Skyroot, Agnikul, Pixxel, Dhruva Space, Digantara, etc.).
-   - DROP unrelated foreign space news (generic NASA/SpaceX without concrete India link), Indian Railways ("IR") collisions, recruitment/exam/coaching posts, memes, or non-English posts.
+1. PURE SOCIAL MEDIA & RELEVANCE GATE (CRITICAL):
+   - ONLY keep genuine social media posts/videos/threads from official space handles, startups, researchers, engineers, creators, industry observers, or community discussions on X, YouTube, Reddit, LinkedIn, Instagram, or Facebook.
+   - DROP any syndicated digital news outlet / newspaper / TV news media post (e.g., NDTV, India Today, Times of India, Business Standard, The Hindu, New Indian Express, Magzter, PIB press clippings, etc.).
+   - Must be in English and substantively about ISRO, Department of Space (DoS), IN-SPACe, NSIL, Indian space missions/centres, or Indian private space startups (Skyroot, Agnikul, Pixxel, Dhruva Space, Digantara, Bellatrix, GalaxEye, PierSight, etc.).
+   - DROP unrelated foreign space news without a concrete India link, Indian Railways ("IR") collisions, coaching/recruitment spam, or memes.
 2. CAPTION vs. VIDEO SUBSTANCE CHECK:
-   - If `spoken_video_transcript` is present and contradicts a clickbait/alarmist caption (e.g., caption claims "delayed/failed" while spoken video positively explains routine tests), judge `tone` and `impact_analysis` from the ACTUAL VIDEO TRANSCRIPT substance, not the clickbait hook.
+   - If `spoken_video_transcript` is present and contradicts a clickbait/alarmist caption, judge `tone` and `impact_analysis` from the ACTUAL VIDEO TRANSCRIPT substance.
 3. SECTION ASSIGNMENT (pick exact string):
-   - "DoS / ISRO Major News" (in-window substantive DoS/ISRO/IN-SPACe/NSIL coverage)
-   - "Space Startups" (in-window Indian private space companies, funding, launches, tech)
-   - "Relevant Space News" (valid India-linked space posts from preceding 24h outside strict main window, or adjacent DRDO/bilateral/policy context)
+   - "DoS / ISRO Major News" (in-window substantive DoS/ISRO/IN-SPACe/NSIL social posts)
+   - "Space Startups" (in-window Indian private space companies, founders, funding, launches, tech posts)
+   - "Relevant Space News" (valid India-linked social media posts/threads from preceding 24-36h or broader space community analysis)
 4. THEME CLUSTER (pick exact string):
    - "Gaganyaan & Crew Safety"
    - "Propulsion & Launchers"
    - "Space Startups"
    - "DoS Policy & Governance"
    - "Satellites & Applications"
-5. CHAIRMAN-LEVEL IMPACT ANALYSIS RULES:
+5. IMPACT ANALYSIS RULES:
    - `tone`: "Positive", "Neutral", or "Negative"
    - `impact_level`: "High Impact.", "Medium Impact.", or "Low Impact." (include period)
-   - `impact_analysis`: 1 to 2 concise, exceptionally polite, mild, balanced, non-judgmental institutional sentences (e.g., "The post highlights...", "The video discusses...", "The update refers to..."). NEVER use the word "Chairman" and do not prescribe management commands here.
-   - `clean_headline`: Faithful, clean verbatim post title/hook (max 150 chars, no hashtag spam).
+   - `impact_analysis`: 1 to 2 concise, polite, mild, balanced, non-judgmental institutional sentences (e.g., "The post highlights...", "The video discusses...", "The thread refers to..."). NEVER use the word "Chairman" and never say "The news report" or "The article".
+   - `clean_headline`: Faithful, clean verbatim social post title/hook (max 150 chars, no hashtag spam).
    - `remarks_action`: Default to exact "Nil action." unless a clear factual error warrants "Suggested action: The reported technical claim may be verified against official ISRO information."
 
 Return ONLY a valid JSON array of objects with keys:
@@ -425,7 +438,7 @@ CANDIDATES:
             )
             parsed = parse_gemini_json_list(resp.text or "[]")
             kept = sum(1 for v in parsed if isinstance(v, dict) and v.get("keep"))
-            print(f"[Gemini {model_name} OK] Evaluated {len(batch)} -> Approved {kept}.")
+            print(f"[Gemini {model_name} OK] Evaluated {len(batch)} social items -> Approved {kept}.")
             return parsed
         except Exception as exc:
             print(f"[Gemini {model_name} Warn] {exc}")
@@ -455,17 +468,21 @@ def main():
 
     print(f"Loaded {len(seen_ids)} existing Post IDs across Live_Feed + Archive.")
 
+    # Pure social media collectors ONLY (no Google News / no web articles)
     raw_candidates = []
     raw_candidates.extend(collect_youtube_candidates())
     raw_candidates.extend(collect_reddit_candidates())
     raw_candidates.extend(collect_bing_social_dorks())
-    raw_candidates.extend(collect_google_news_candidates())
 
     filtered = []
     for c in raw_candidates:
+        if c["platform"] not in ALLOWED_PLATFORMS:
+            continue
         canon_url = canonicalize_url(c["url"])
+        if not canon_url or not is_pure_social_url(canon_url):
+            continue
         pid = make_post_id(c["platform"], canon_url)
-        if not canon_url or pid in seen_ids or canon_url in seen_urls:
+        if pid in seen_ids or canon_url in seen_urls:
             continue
         combined_txt = f"{c['title']} {c['text']}"
         if NOISE_PATTERNS.search(combined_txt):
@@ -478,7 +495,7 @@ def main():
         seen_urls.add(canon_url)
         filtered.append(c)
 
-    print(f"Collected {len(raw_candidates)} raw hits -> {len(filtered)} new unique English candidates.")
+    print(f"Collected {len(raw_candidates)} raw social hits -> {len(filtered)} new unique pure-social candidates.")
 
     approved_rows = []
     for i in range(0, min(len(filtered), 24), 8):
@@ -521,9 +538,9 @@ def main():
 
     if approved_rows:
         live_ws.append_rows(approved_rows, value_input_option="USER_ENTERED")
-        print(f"Appended {len(approved_rows)} verified rows to Live_Feed.")
+        print(f"Appended {len(approved_rows)} verified pure-social rows to Live_Feed.")
     else:
-        print("No new qualifying rows in this 15-min cycle.")
+        print("No new qualifying social media posts in this 15-min cycle.")
 
     now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
     dash_ws.update_acell("N1", now_str)
