@@ -31,14 +31,4 @@ jobs:
           GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
-        run: |
-          python - <<'EOF'
-          import json, os
-          raw = os.environ.get("GCP_SA_KEY", "")
-          print("LEN:", len(raw), "STARTS:", repr(raw[:2]), "ENDS:", repr(raw[-2:]))
-          d = json.loads(raw)
-          pk = d.get("private_key", "")
-          print("TYPE:", d.get("type"), "EMAIL:", d.get("client_email"), "PROJECT:", d.get("project_id"))
-          print("TOKEN_URI:", d.get("token_uri"), "HAS_BEGIN_PK:", pk.startswith("-----BEGIN PRIVATE KEY-----"), "PK_LEN:", len(pk))
-          EOF
-          python crawler.py
+        run: python crawler.py
